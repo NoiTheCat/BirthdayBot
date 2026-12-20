@@ -8,23 +8,14 @@ namespace BirthdayBot;
 
 static class CacheFilters
 {
-    const int DefaultCacheDaysBuffer = 5;
-
-    private static List<ulong> GetLocal(UserCache<BotDatabaseContext> cache, ulong guildId)
-    {
-        var g = cache.GetGuild(guildId, true);
-        if (g is null) return [];
-        return [.. g.Select(e => e.Value.UserId)];
-    }
-
     /// <summary>
     /// Provides a filter that returns a list of missing users, taking into account all users registered with the bot.
-    /// Great for full listings, data exports, database row expiration checks, and so on. Use sparingly.
+    /// Meant for full listings, data exports, database row expiration checks, and so on.
     /// </summary>
     internal static UserCache<BotDatabaseContext>.AsyncCacheFetchFilter AllMissing()
         => async (cache, context, guildId) =>
         {
-            var local = GetLocal(cache, guildId);
+            var local = LocalCache(cache, guildId);
             var remote = await context.UserEntries
                 .Where(e => e.GuildId == guildId)
                 .Select(e => e.UserId)
@@ -38,7 +29,7 @@ static class CacheFilters
     internal static UserCache<BotDatabaseContext>.AsyncCacheFetchFilter MissingWithinDays(int days)
         => async (cache, context, guildId) =>
         {
-            var local = GetLocal(cache, guildId);
+            var local = LocalCache(cache, guildId);
             var remote = await context.UserEntries
                 .Where(e => e.GuildId == guildId)
                 .Where(IsWithinDays(days))
@@ -47,10 +38,14 @@ static class CacheFilters
             return [.. remote.Except(local)];
         };
 
-    internal static UserCache<BotDatabaseContext>.AsyncCacheFetchFilter Background()
+    /// <summary>
+    /// Provides a filter that returns all users missing in cache which have a strong likelihood to be acted upon
+    /// by the BirthdayUpdater background service.
+    /// </summary>
+    internal static UserCache<BotDatabaseContext>.AsyncCacheFetchFilter PrepareBackground()
         => async (cache, context, guildId) =>
         {
-            var local = GetLocal(cache, guildId);
+            var local = LocalCache(cache, guildId);
             var remote = await context.UserEntries
                 .Where(e => e.GuildId == guildId)
                 .Where(IsWithinDays(1)) // 3 days
@@ -59,37 +54,49 @@ static class CacheFilters
             return [.. remote.Except(local)];
         };
 
-    private static readonly LocalDate _yearStart = new(2000, 1, 1);
-    private static readonly LocalDate _yearEnd = new(2000, 12, 31);
+    #region Helpers
+    private static IEnumerable<ulong> LocalCache(UserCache<BotDatabaseContext> cache, ulong guildId)
+    {
+        var g = cache.GetGuild(guildId, true);
+        if (g is null) return [];
+        return g.Select(e => e.Value.UserId);
+    }
+
+    private static readonly LocalDate YearStart = new(2000, 1, 1);
+    private static readonly LocalDate YearEnd = new(2000, 12, 31);
     private static Expression<Func<UserEntry, bool>> IsWithinDays(int days)
     {
-        // A query using this instantly becomes wildly inefficient when attempting to do time zone conversions per row.
-        // It also doesn't adjust to non-leap years.
-        // Usage of this predicate assumes the query's casting a wide net, narrowing down the results with further processing done later on.
-        static (LocalDate min, LocalDate max) GetDbSearchRange(int days, DateTimeZone zone)
+        var today = SystemClock.Instance.GetCurrentInstant().InZone(DateTimeZone.Utc).Date;
+
+        var normal = new LocalDate(2000, today.Month, today.Day);
+        var min = normal.PlusDays(-days);
+        var max = normal.PlusDays(days);
+
+        /*
+           Special case occurs when min or max end up outside the year 2000.
+           (That is, when there are birthdays very near the start/end of the year.)
+
+            Two date ranges are considered instead within the year 2000:
+            01-01 <=======x------------------------------------x====> 12-31
+                         max                                  min
+        */
+        if (min.Year < 2000)
         {
-            var now = SystemClock.Instance.GetCurrentInstant().InZone(zone).Date;
-
-            var normal = new LocalDate(2000, now.Month, now.Day);
-            var min = normal.PlusDays(-days);
-            var max = normal.PlusDays(days);
-
-            static LocalDate toDate(LocalDate d) => new(d.Year, d.Month, d.Day);
-            return (toDate(min), toDate(max));
+            var min2000 = new LocalDate(2000, min.Month, min.Day);
+            return e => (YearStart <= e.BirthDate && e.BirthDate <= max) ||
+                        (min2000 <= e.BirthDate && e.BirthDate <= YearEnd);
         }
-
-        var zone = DateTimeZone.Utc;
-        var (min, max) = GetDbSearchRange(days, zone);
-
-        // Special case: searching across year boundaries
-        if (min.Year < 2000 || max.Year > 2000)
+        else if (max.Year > 2000)
         {
-            // Use two search ranges, replacing min/max with year start/end:
-            return e => (e.BirthDate >= _yearStart && e.BirthDate <= max)   // if birthday between 01-01 and max, or
-                || (e.BirthDate >= min && e.BirthDate <= _yearEnd);         // if birthday between min and 12-31
+            var max2000 = new LocalDate(2000, max.Month, max.Day);
+            return e => (min <= e.BirthDate && e.BirthDate <= YearEnd) ||
+                        (YearStart <= e.BirthDate && e.BirthDate <= max2000);
         }
-
-        // Simple range
-        return e => e.BirthDate >= min && e.BirthDate <= max;
+        else
+        {
+            // No special case. Select dates between calculated minimum and maximum dates inclusive.
+            return e => min <= e.BirthDate && e.BirthDate <= max;
+        }
     }
+    #endregion
 }
