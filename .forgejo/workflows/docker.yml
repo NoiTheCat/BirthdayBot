@@ -1,5 +1,4 @@
 name: Self-hosted image build
-
 # Environment:
 #   DOCKER_HOST - Self-explanatory. Likely provided by workflow infrastructure.
 # Variables:
@@ -16,7 +15,7 @@ on:
     tags:
       - 'v*'
 env:
-  CACHE_NAME: "birthdaybot"
+  APP_NAME: "BirthdayBot"
   PUBLISH_PROFILE: "Release"
 
 jobs:
@@ -31,7 +30,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
         with:
           # Reusable cache
-          name: ${{ env.CACHE_NAME }}
+          name: ${{ env.APP_NAME }}
           keep-state: true
 
       - name: Authenticate with registry
