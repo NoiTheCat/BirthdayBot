@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BirthdayBot/BirthdayBot.csproj" />
+  </Folder>
+  <Folder Name="/src/Core/" />
+  <Folder Name="/src/Core/src/">
+    <Project Path="src/Core/src/NpbCore.Config/NpbCore.Config.csproj" />
+    <Project Path="src/Core/src/NpbCore.JsonGen/NpbCore.JsonGen.csproj" />
+    <Project Path="src/Core/src/NpbCore/NpbCore.csproj" />
+  </Folder>
+</Solution>
