@@ -149,7 +149,8 @@ public class ConfigModule : BBModuleBase
                 }
             }
 
-            await BirthdayUpdater.AnnounceBirthdaysAsync(settings, Context.Guild, names, Log).ConfigureAwait(false);
+            await BackgroundServices.BirthdayUpdater.Service
+                .AnnounceBirthdaysAsync(settings, Context.Guild, names, Log).ConfigureAwait(false);
         }
 
         [SlashCommand(Announce.TimersReset.Name, Announce.TimersReset.Description)]

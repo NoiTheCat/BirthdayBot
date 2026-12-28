@@ -20,7 +20,7 @@ public class ModuleConfig : ModuleConfigBase
 #endif
     public override IEnumerable<Type> BackgroundServices => [
         typeof(CachePreloader),
-        typeof(BirthdayUpdater),
+        typeof(BackgroundServices.BirthdayUpdater.Service),
 #if !DEBUG
         typeof(DataJanitor),
 #endif

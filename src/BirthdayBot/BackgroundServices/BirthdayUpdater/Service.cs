@@ -10,11 +10,11 @@ using NoiPublicBot.Common.UserCache;
 using Serilog;
 using static BirthdayBot.Localization.StringProviders;
 
-namespace BirthdayBot.BackgroundServices;
+namespace BirthdayBot.BackgroundServices.BirthdayUpdater;
 
 // Core automatic functionality of the bot. Manages role memberships based on birthday information,
 // and optionally sends the announcement message to appropriate guilds.
-public class BirthdayUpdater : BackgroundService
+class Service : BackgroundService
 {
     #region Main processing
     public override async Task OnTick(int tickCount, CancellationToken token)
@@ -74,7 +74,7 @@ public class BirthdayUpdater : BackgroundService
         }
     }
 
-    private bool IsRoleUsable(SocketGuild guild, GuildConfig config)
+    private static bool IsRoleUsable(SocketGuild guild, GuildConfig config)
     {
         if (!guild.CurrentUser.GuildPermissions.ManageRoles) return false;
         var role = guild.GetRole(config.BirthdayRole ?? 0);
@@ -172,72 +172,12 @@ public class BirthdayUpdater : BackgroundService
         var updateCount = await db.SaveChangesAsync().ConfigureAwait(false);
         Log.Verbose("{GuildId} skips: {UpdateCount} rows updated", guildId, updateCount);
     }
+
     #endregion
 
-    #region Threshold checks
-    enum TimePosition { Before, During, After }
-
-    // Combined per-user cache + database information
-    private record UserInformation
-    {
-        private static readonly LocalDate LeapDay = new(2000, 2, 29);
-
-        public required UserCacheItem CacheEntry { get; init; }
-        public required UserEntry DbEntry { get; init; }
-        public required DateTimeZone Zone { get; init; }
-
-        public static List<UserInformation>
-        Consolidate(Dictionary<ulong, UserCacheItem> users, IEnumerable<UserEntry> userEntries, DateTimeZone? guildTz)
-        {
-            var result = new List<UserInformation>();
-
-            foreach (var uconf in userEntries)
-            {
-                if (!users.TryGetValue(uconf.UserId, out var ui)) continue;
-                var z = uconf.TimeZone ?? guildTz ?? DateTimeZone.Utc;
-                result.Add(new UserInformation { CacheEntry = ui, DbEntry = uconf, Zone = z });
-            }
-            return result;
-        }
-
-        // Determines the relative position of the current date and this birthday, without regard to year
-        // TODO Must figure out start/end of year (where comparison years may become invalid - 1999, 2001)
-        public TimePosition GetRelativeDayPosition(Instant currentTime, bool isLeapYear)
-        {
-            var now = currentTime.InZone(Zone)
-                .LocalDateTime.With(ldt => new LocalDate(2000, ldt.Month, ldt.Day))
-                .InZoneLeniently(Zone)
-                .ToInstant();
-
-            // Local date of user's birthday to check against
-            LocalDate baseCheckDate;
-            // Leap year: If birthday is 29-Feb and it's not a leap year, pretend birthday is 1-Mar.
-            if ((!isLeapYear) && DbEntry.BirthDate == LeapDay) baseCheckDate = new LocalDate(2000, 3, 1);
-            else baseCheckDate = new LocalDate(2000, DbEntry.BirthDate.Month, DbEntry.BirthDate.Day);
-
-            return BirthdayUpdater.GetRelativeDayPosition(baseCheckDate, now, Zone);
-        }
-    }
-
-    // Given 'base', returns whether 'check' occurs before, during, or after base's calendar date with respect to time zone
-    static TimePosition GetRelativeDayPosition(Instant @base, Instant check, DateTimeZone zone)
-    {
-        var zonedBaseDate = @base.InZone(zone).Date;
-        return GetRelativeDayPosition(zonedBaseDate, check, zone);
-    }
-    static TimePosition GetRelativeDayPosition(LocalDate @base, Instant check, DateTimeZone zone)
-    {
-        // Instant is time zone invariant, but we care about converting to a day's start time
-        var baseDayStart = zone.AtStartOfDay(@base).ToInstant();
-        var baseDayEnd = zone.AtStartOfDay(@base.PlusDays(1)).ToInstant();
-
-        if (check >= baseDayEnd) return TimePosition.After;
-        else if (check < baseDayStart) return TimePosition.Before;
-        else return TimePosition.During;
-    }
-
-    private static (List<UserInformation>, List<UserInformation>, List<UserInformation>)
-        GetCrossedThresholds(IEnumerable<UserInformation> items)
+    private static
+    (List<UserInformation>, List<UserInformation>, List<UserInformation>)
+    GetCrossedThresholds(IEnumerable<UserInformation> items)
     {
         var starting = new List<UserInformation>();
         var ending = new List<UserInformation>();
@@ -253,9 +193,9 @@ public class BirthdayUpdater : BackgroundService
             if (uLastProc == Instant.MinValue) uLastProc = Instant.FromUnixTimeSeconds(0);
 
             // Checking relative to current month/day to see when the birthday is/was (year is disregarded)
-            var bdayDatePos = u.GetRelativeDayPosition(currentTime, isLeapYear);
+            var bdayDatePos = u.GetBirthdayRelativePosition(currentTime, isLeapYear);
             // And check where we're located in time compared to the last_processed value (year is used here)
-            var lactDatePos = GetRelativeDayPosition(currentTime, uLastProc, u.Zone);
+            var lactDatePos = currentTime.ComparePosition(uLastProc, u.Zone);
             if (bdayDatePos == TimePosition.After)
             { // Current day is after the birthday
                 if (lactDatePos == TimePosition.Before)
@@ -288,7 +228,6 @@ public class BirthdayUpdater : BackgroundService
         }
         return (starting, ending, skipped);
     }
-    #endregion
 
     // Made public for the announcement message test feature
     public static async Task AnnounceBirthdaysAsync(GuildConfig settings, SocketGuild g, IEnumerable<string> names, ILogger localLog)
