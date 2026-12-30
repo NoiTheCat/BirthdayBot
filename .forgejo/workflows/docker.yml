@@ -1,0 +1,68 @@
+name: Self-hosted image build
+# Environment:
+#   DOCKER_HOST - Self-explanatory. Likely provided by workflow infrastructure.
+# Variables:
+#   REGISTRY - Where images will be pushed (ex. forgejo.mydomain.com)
+#              Do not add 'https://' or trailing slash.
+# Secrets:
+#   REGISTRY_TOKEN - For Forgejo, token requires package:write
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    tags:
+      - 'v*'
+env:
+  APP_NAME: "BirthdayBot"
+  PUBLISH_PROFILE: "Release"
+
+jobs:
+  build:
+    runs-on: docker
+    steps:
+      - name: Workflow dependencies
+        run: |
+          apk add --no-cache git nodejs
+
+      - name: Set up build environment
+        uses: docker/setup-buildx-action@v4
+        with:
+          # Reusable cache
+          name: ${{ env.APP_NAME }}
+          keep-state: true
+
+      - name: Authenticate with registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.REGISTRY }}
+          username: ${{ forgejo.repository_owner }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
+      - name: Generate metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ vars.REGISTRY }}/${{ forgejo.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=raw,value=dev,enable=${{ github.ref == format('refs/heads/{0}', 'dev') }}
+
+      - name: Git checkout
+        uses: actions/checkout@v7
+        with:
+          token: ${{ forgejo.token }}
+          submodules: recursive
+
+      - name: Build image and push to registry
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: |
+            PUBLISH_PROFILE=${{ env.PUBLISH_PROFILE }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true

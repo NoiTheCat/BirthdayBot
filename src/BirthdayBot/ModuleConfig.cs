@@ -12,12 +12,19 @@ namespace BirthdayBot;
 
 public class ModuleConfig : ModuleConfigBase
 {
+    public override int BackgroundServiceInterval =>
+#if !DEBUG
+    10 * 60 * 1000;
+#else
+    15 * 1000;
+#endif
     public override IEnumerable<Type> BackgroundServices => [
         typeof(CachePreloader),
+        typeof(BackgroundServices.BirthdayUpdater.Service),
 #if !DEBUG
         typeof(DataJanitor),
 #endif
-        typeof(BirthdayUpdater)
+        typeof(AutoSweep<BotDatabaseContext>)
     ];
 
     public override void PreShardSetup(ref IServiceCollection services)

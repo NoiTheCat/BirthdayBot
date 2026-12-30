@@ -149,7 +149,8 @@ public class ConfigModule : BBModuleBase
                 }
             }
 
-            await BirthdayUpdater.AnnounceBirthdaysAsync(settings, Context.Guild, names, Log).ConfigureAwait(false);
+            await BackgroundServices.BirthdayUpdater.Service
+                .AnnounceBirthdaysAsync(settings, Context.Guild, names, Log).ConfigureAwait(false);
         }
 
         [SlashCommand(Announce.TimersReset.Name, Announce.TimersReset.Description)]
@@ -206,7 +207,7 @@ public class ConfigModule : BBModuleBase
             .CountAsync().ConfigureAwait(false);
         results[2] = confUserCount.ToString();
         results[3] = (Cache.GetGuild(guild.Id)?.Count ?? 0).ToString();
-        var cacheCount = await CacheFilters.Background()(Cache, DbContext, guild.Id).ConfigureAwait(false);
+        var cacheCount = await CacheFilters.PrepareBackground()(Cache, DbContext, guild.Id).ConfigureAwait(false);
         results[4] = cacheCount.Count.ToString();
         results[6] = guildconf.GuildTimeZone?.Id ?? LRg("config.check.usingUtcFallback");
         results[7] = SystemClock.Instance.GetCurrentInstant()
